@@ -1,0 +1,35 @@
+# Dependencies
+node_modules/
+
+# Build & output artifacts
+build/
+dist/
+coverage/
+server.js
+
+# Environment & secrets (keep only safe .env.example template)
+.env*
+!.env.example
+*.pem
+*.key
+*.p12
+*.pfx
+*service-account*.json
+*serviceAccount*.json
+*-adminsdk-*.json
+credentials.json
+
+# Local databases
+*.db
+*.db-journal
+*.sqlite
+*.sqlite3
+*.sql.local
+
+# Logs & OS/IDE files
+*.log
+firebase-debug.log*
+.DS_Store
+Thumbs.db
+.vscode/
+.idea/

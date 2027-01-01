@@ -1,0 +1,6 @@
+{
+  "name": "TimeCapsule",
+  "description": "A digital memory vault to write personal messages to your future self and revisit them when they unlock.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}
