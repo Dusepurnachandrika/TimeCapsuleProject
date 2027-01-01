@@ -31,8 +31,15 @@ const serveStatic = process.env['SERVE_STATIC'] !== 'false';
 const allowedOrigins = new Set(
   (process.env['ALLOWED_ORIGINS'] ?? '')
     .split(',')
-    .map((origin) => origin.trim().replace(/\/+$/, ''))
-    .filter(Boolean),
+    .map((entry) => entry.trim().replace(/\/+$/, ''))
+    .filter((entry) => {
+      try {
+        const parsed = new URL(entry);
+        return parsed.protocol === 'https:' || parsed.protocol === 'http:';
+      } catch {
+        return false;
+      }
+    }),
 );
 
 const app = express();
@@ -59,17 +66,15 @@ app.use('/api', (req: Request, res: Response, next: NextFunction) => {
         return;
       }
     } else {
-      // Allow same-origin requests whose Origin matches Host (e.g., local / preview full-stack)
+      // Allow same-origin requests whose Origin matches Host or X-Forwarded-Host (proxy-safe)
       const host = req.get('host');
-      const isSameOrigin =
-        Boolean(host) &&
-        (normalizedOrigin === `https://${host}` || normalizedOrigin === `http://${host}`);
+      const forwardedHost = req.get('x-forwarded-host')?.split(',')[0]?.trim();
+      const candidateHosts = [host, forwardedHost].filter((h): h is string => Boolean(h));
+      const isSameOrigin = candidateHosts.some(
+        (h) => normalizedOrigin === `https://${h}` || normalizedOrigin === `http://${h}`,
+      );
 
       if (!isSameOrigin) {
-        if (req.method === 'OPTIONS') {
-          res.status(403).json({ error: 'Origin not allowed.' });
-          return;
-        }
         res.status(403).json({ error: 'Origin not allowed.' });
         return;
       }

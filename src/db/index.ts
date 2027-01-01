@@ -6,9 +6,29 @@ declare global {
   var _postgresPool: Pool | undefined;
 }
 
+function getValidDatabaseUrl(): string | null {
+  const raw = process.env['DATABASE_URL']?.trim();
+  if (!raw) {
+    return null;
+  }
+  try {
+    const parsed = new URL(raw);
+    if (parsed.protocol === 'postgres:' || parsed.protocol === 'postgresql:') {
+      return raw;
+    }
+  } catch {
+    // Ignore non-URL placeholder values
+  }
+  if (process.env['SQL_HOST']) {
+    console.warn('DATABASE_URL is not a valid postgres:// URL; falling back to SQL_* settings.');
+    return null;
+  }
+  throw new Error('DATABASE_URL must be a valid postgres:// or postgresql:// connection string.');
+}
+
 export const createPool = () => {
   if (!global._postgresPool) {
-    const databaseUrl = process.env['DATABASE_URL']?.trim();
+    const databaseUrl = getValidDatabaseUrl();
 
     if (databaseUrl) {
       // Production / Neon PostgreSQL connection string with TLS certificate verification

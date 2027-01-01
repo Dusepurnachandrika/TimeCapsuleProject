@@ -7,9 +7,27 @@ import type {
 } from '../types/capsule.ts';
 import { localInputToUtcIso } from './capsuleUtils.ts';
 
-// Empty string preserves same-origin /api/* calls in local dev and AI Studio preview.
-// On Vercel, set VITE_API_BASE_URL to your Google Cloud Run HTTPS origin (no trailing slash).
-const API_BASE_URL = (import.meta.env.VITE_API_BASE_URL ?? '').trim().replace(/\/+$/, '');
+/**
+ * Only honor VITE_API_BASE_URL when it is a valid http(s) origin URL.
+ * Otherwise fall back to same-origin relative /api/* requests so dev/preview never break.
+ */
+function resolveApiBaseUrl(): string {
+  const raw = (import.meta.env.VITE_API_BASE_URL ?? '').trim().replace(/\/+$/, '');
+  if (!raw) {
+    return '';
+  }
+  try {
+    const parsed = new URL(raw);
+    if (parsed.protocol === 'https:' || parsed.protocol === 'http:') {
+      return `${parsed.origin}${parsed.pathname}`.replace(/\/+$/, '');
+    }
+  } catch {
+    // Ignore non-URL placeholder values and use same-origin /api/*
+  }
+  return '';
+}
+
+const API_BASE_URL = resolveApiBaseUrl();
 
 function apiUrl(path: string): string {
   return `${API_BASE_URL}${path}`;
@@ -43,19 +61,37 @@ export class ApiClientError extends Error {
 }
 
 async function parseErrorResponse(response: Response): Promise<ApiClientError> {
-  try {
-    const data = (await response.json()) as {
-      error?: string;
-      details?: CapsuleValidationErrors;
-    };
-    return new ApiClientError(
-      response.status,
-      data.error || 'Something went wrong. Please try again.',
-      data.details,
-    );
-  } catch {
-    return new ApiClientError(response.status, 'Something went wrong. Please try again.');
+  const contentType = response.headers.get('content-type') ?? '';
+  if (contentType.includes('application/json')) {
+    try {
+      const data = (await response.json()) as {
+        error?: string;
+        details?: CapsuleValidationErrors;
+      };
+      return new ApiClientError(
+        response.status,
+        data.error || 'Something went wrong. Please try again.',
+        data.details,
+      );
+    } catch {
+      return new ApiClientError(response.status, 'Something went wrong. Please try again.');
+    }
   }
+  return new ApiClientError(
+    response.status,
+    'Unable to reach the TimeCapsule API. Please refresh and try again.',
+  );
+}
+
+async function parseJsonSuccess<T>(response: Response): Promise<T> {
+  const contentType = response.headers.get('content-type') ?? '';
+  if (!contentType.includes('application/json')) {
+    throw new ApiClientError(
+      502,
+      'Received an unexpected response from the server. Please check API configuration and try again.',
+    );
+  }
+  return (await response.json()) as T;
 }
 
 export async function fetchCapsules(status: CapsuleFilter = 'all'): Promise<CapsuleListResponse> {
@@ -64,7 +100,7 @@ export async function fetchCapsules(status: CapsuleFilter = 'all'): Promise<Caps
   if (!response.ok) {
     throw await parseErrorResponse(response);
   }
-  return (await response.json()) as CapsuleListResponse;
+  return parseJsonSuccess<CapsuleListResponse>(response);
 }
 
 export async function fetchCapsuleById(id: string): Promise<CapsuleSingleResponse> {
@@ -72,7 +108,7 @@ export async function fetchCapsuleById(id: string): Promise<CapsuleSingleRespons
   if (!response.ok) {
     throw await parseErrorResponse(response);
   }
-  return (await response.json()) as CapsuleSingleResponse;
+  return parseJsonSuccess<CapsuleSingleResponse>(response);
 }
 
 export async function createCapsule(draft: CapsuleDraft): Promise<CapsuleSingleResponse> {
@@ -95,7 +131,7 @@ export async function createCapsule(draft: CapsuleDraft): Promise<CapsuleSingleR
   if (!response.ok) {
     throw await parseErrorResponse(response);
   }
-  return (await response.json()) as CapsuleSingleResponse;
+  return parseJsonSuccess<CapsuleSingleResponse>(response);
 }
 
 export async function deleteCapsule(id: string): Promise<void> {

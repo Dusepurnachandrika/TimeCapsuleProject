@@ -3,7 +3,23 @@ import * as dotenv from 'dotenv';
 
 dotenv.config();
 
-const databaseUrl = process.env['DATABASE_URL']?.trim();
+function getValidDatabaseUrl(): string | null {
+  const raw = process.env['DATABASE_URL']?.trim();
+  if (!raw) {
+    return null;
+  }
+  try {
+    const parsed = new URL(raw);
+    if (parsed.protocol === 'postgres:' || parsed.protocol === 'postgresql:') {
+      return raw;
+    }
+  } catch {
+    // Ignore non-URL placeholder values
+  }
+  return null;
+}
+
+const databaseUrl = getValidDatabaseUrl();
 
 let dbCredentials:
   | {
