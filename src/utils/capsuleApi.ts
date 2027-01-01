@@ -7,6 +7,14 @@ import type {
 } from '../types/capsule.ts';
 import { localInputToUtcIso } from './capsuleUtils.ts';
 
+// Empty string preserves same-origin /api/* calls in local dev and AI Studio preview.
+// On Vercel, set VITE_API_BASE_URL to your Google Cloud Run HTTPS origin (no trailing slash).
+const API_BASE_URL = (import.meta.env.VITE_API_BASE_URL ?? '').trim().replace(/\/+$/, '');
+
+function apiUrl(path: string): string {
+  return `${API_BASE_URL}${path}`;
+}
+
 export interface CapsuleListResponse {
   capsules: CapsuleRecord[];
   counts: {
@@ -52,7 +60,7 @@ async function parseErrorResponse(response: Response): Promise<ApiClientError> {
 
 export async function fetchCapsules(status: CapsuleFilter = 'all'): Promise<CapsuleListResponse> {
   const query = status === 'all' ? '' : `?status=${encodeURIComponent(status)}`;
-  const response = await authFetch(`/api/capsules${query}`);
+  const response = await authFetch(apiUrl(`/api/capsules${query}`));
   if (!response.ok) {
     throw await parseErrorResponse(response);
   }
@@ -60,7 +68,7 @@ export async function fetchCapsules(status: CapsuleFilter = 'all'): Promise<Caps
 }
 
 export async function fetchCapsuleById(id: string): Promise<CapsuleSingleResponse> {
-  const response = await authFetch(`/api/capsules/${encodeURIComponent(id)}`);
+  const response = await authFetch(apiUrl(`/api/capsules/${encodeURIComponent(id)}`));
   if (!response.ok) {
     throw await parseErrorResponse(response);
   }
@@ -75,7 +83,7 @@ export async function createCapsule(draft: CapsuleDraft): Promise<CapsuleSingleR
     });
   }
 
-  const response = await authFetch('/api/capsules', {
+  const response = await authFetch(apiUrl('/api/capsules'), {
     method: 'POST',
     body: JSON.stringify({
       title: draft.title,
@@ -91,7 +99,7 @@ export async function createCapsule(draft: CapsuleDraft): Promise<CapsuleSingleR
 }
 
 export async function deleteCapsule(id: string): Promise<void> {
-  const response = await authFetch(`/api/capsules/${encodeURIComponent(id)}`, {
+  const response = await authFetch(apiUrl(`/api/capsules/${encodeURIComponent(id)}`), {
     method: 'DELETE',
   });
   if (!response.ok) {

@@ -1,8 +1,9 @@
 import 'dotenv/config';
 import express, { type Request, type Response, type NextFunction } from 'express';
+import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { createServer as createViteServer } from 'vite';
+import { closePool } from './src/db/index.ts';
 import {
   createCapsuleForUser,
   deleteCapsuleByIdForUser,
@@ -24,10 +25,63 @@ const __dirname = path.dirname(__filename);
 
 const PORT = Number(process.env['PORT'] ?? 3000);
 const isProd = process.env['NODE_ENV'] === 'production';
+const serveStatic = process.env['SERVE_STATIC'] !== 'false';
+
+// Exact allowlist parsed from comma-separated ALLOWED_ORIGINS (never wildcard '*')
+const allowedOrigins = new Set(
+  (process.env['ALLOWED_ORIGINS'] ?? '')
+    .split(',')
+    .map((origin) => origin.trim().replace(/\/+$/, ''))
+    .filter(Boolean),
+);
 
 const app = express();
 app.disable('x-powered-by');
 app.set('trust proxy', true);
+
+// Strict allowlisted CORS & OPTIONS preflight handling for cross-origin Vercel -> Cloud Run calls
+app.use('/api', (req: Request, res: Response, next: NextFunction) => {
+  const originHeader = req.headers.origin;
+  const normalizedOrigin =
+    typeof originHeader === 'string' ? originHeader.trim().replace(/\/+$/, '') : '';
+
+  if (normalizedOrigin) {
+    res.vary('Origin');
+
+    if (allowedOrigins.has(normalizedOrigin)) {
+      res.setHeader('Access-Control-Allow-Origin', normalizedOrigin);
+      res.setHeader('Access-Control-Allow-Methods', 'GET, POST, PUT, PATCH, DELETE, OPTIONS');
+      res.setHeader('Access-Control-Allow-Headers', 'Content-Type, Authorization');
+      res.setHeader('Access-Control-Max-Age', '86400');
+
+      if (req.method === 'OPTIONS') {
+        res.status(204).end();
+        return;
+      }
+    } else {
+      // Allow same-origin requests whose Origin matches Host (e.g., local / preview full-stack)
+      const host = req.get('host');
+      const isSameOrigin =
+        Boolean(host) &&
+        (normalizedOrigin === `https://${host}` || normalizedOrigin === `http://${host}`);
+
+      if (!isSameOrigin) {
+        if (req.method === 'OPTIONS') {
+          res.status(403).json({ error: 'Origin not allowed.' });
+          return;
+        }
+        res.status(403).json({ error: 'Origin not allowed.' });
+        return;
+      }
+    }
+  } else if (req.method === 'OPTIONS') {
+    res.status(204).end();
+    return;
+  }
+
+  next();
+});
+
 app.use(express.json({ limit: '64kb' }));
 
 const asyncHandler =
@@ -114,22 +168,67 @@ app.use(errorHandler);
 
 async function startServer() {
   if (!isProd) {
+    // Dynamic import keeps Vite out of production API-only containers
+    const { createServer: createViteServer } = await import('vite');
     const vite = await createViteServer({
       server: { middlewareMode: true },
       appType: 'spa',
     });
     app.use(vite.middlewares);
-  } else {
+  } else if (serveStatic) {
     const distPath = path.resolve(__dirname, 'dist');
-    app.use(express.static(distPath));
-    app.get('*', (_req, res) => {
-      res.sendFile(path.join(distPath, 'index.html'));
+    if (fs.existsSync(distPath)) {
+      app.use(express.static(distPath));
+      app.get('*', (_req, res) => {
+        res.sendFile(path.join(distPath, 'index.html'));
+      });
+    } else {
+      app.get('/', (_req, res) => {
+        res.json({ service: 'TimeCapsule API', status: 'ok' });
+      });
+    }
+  } else {
+    // API-only production mode (frontend deployed separately on Vercel)
+    app.get('/', (_req, res) => {
+      res.json({ service: 'TimeCapsule API', status: 'ok' });
     });
   }
 
-  app.listen(PORT, '0.0.0.0', () => {
-    console.log(`TimeCapsule server listening on http://0.0.0.0:${PORT}`);
+  const server = app.listen(PORT, '0.0.0.0', () => {
+    console.log(
+      `TimeCapsule server listening on http://0.0.0.0:${PORT} (mode=${isProd ? (serveStatic ? 'production' : 'api-only') : 'development'})`,
+    );
   });
+
+  let shuttingDown = false;
+  const shutdown = (signal: NodeJS.Signals) => {
+    if (shuttingDown) return;
+    shuttingDown = true;
+    console.log(`Received ${signal}; shutting down gracefully...`);
+
+    const forceExitTimer = setTimeout(() => {
+      console.error('Graceful shutdown timed out; exiting.');
+      process.exit(1);
+    }, 10_000);
+    forceExitTimer.unref();
+
+    server.close((closeError) => {
+      if (closeError) {
+        console.error('Error closing HTTP server:', closeError);
+      }
+      closePool()
+        .catch((poolError) => {
+          console.error('Error closing database pool:', poolError);
+        })
+        .finally(() => {
+          clearTimeout(forceExitTimer);
+          process.exit(closeError ? 1 : 0);
+        });
+    });
+  };
+
+  process.on('SIGTERM', shutdown);
+  process.on('SIGINT', shutdown);
 }
 
 startServer().catch((error) => {
